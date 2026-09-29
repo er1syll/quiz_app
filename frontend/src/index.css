@@ -1,0 +1,143 @@
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900&display=swap');
+@import 'tailwindcss';
+
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/* Palette. Light is the default; [data-theme=dark] is set from Telegram's
+   colorScheme (or prefers-color-scheme in a plain browser). */
+:root {
+  --bg: #f2f6f8;
+  --surface: #ffffff;
+  --surface-2: #eaf1f4;
+  --line: #dce6eb;
+  --ink: #0e1a22;
+  --muted: #5e707c;
+  --brand: #00afca; /* KZ flag sky blue: decorative only */
+  --accent: #0a7f96; /* interactive: 4.6:1 with white */
+  --accent-soft: #e0f3f7;
+  --on-accent: #ffffff;
+  --gold: #f2b600;
+  --gold-soft: #fff4cc;
+  --success: #15803d;
+  --success-soft: #e3f5ea;
+  --danger: #c62f36;
+  --danger-soft: #fcebec;
+  --hero-from: #dff4f9;
+  --hero-to: #fff3cf;
+  --shadow: 0 1px 2px rgb(14 26 34 / 0.06), 0 4px 16px rgb(14 26 34 / 0.06);
+}
+
+[data-theme='dark'] {
+  --bg: #0f1720;
+  --surface: #18232e;
+  --surface-2: #213040;
+  --line: #2a3a4a;
+  --ink: #eef3f6;
+  --muted: #8fa2b1;
+  --brand: #22c3dd;
+  --accent: #2bc0da;
+  --accent-soft: #143545;
+  --on-accent: #04232b;
+  --gold: #ffc933;
+  --gold-soft: #3a3113;
+  --success: #3ccf7a;
+  --success-soft: #133624;
+  --danger: #f36c72;
+  --danger-soft: #3e1a1d;
+  --hero-from: #113243;
+  --hero-to: #2c2817;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.3), 0 4px 16px rgb(0 0 0 / 0.25);
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-line: var(--line);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-brand: var(--brand);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-on-accent: var(--on-accent);
+  --color-gold: var(--gold);
+  --color-gold-soft: var(--gold-soft);
+  --color-success: var(--success);
+  --color-success-soft: var(--success-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --font-display: 'Nunito', ui-rounded, system-ui, sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --shadow-card: var(--shadow);
+}
+
+* {
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+/* The page itself never scrolls; each screen scrolls its own <main>. This
+   stops scroll-overscroll from dragging the Telegram sheet closed. */
+body {
+  margin: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+::-webkit-scrollbar {
+  display: none;
+}
+
+.pb-safe {
+  padding-bottom: max(12px, env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px));
+}
+
+@keyframes screen-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes shimmer {
+  to {
+    background-position: -200% 0;
+  }
+}
+
+.animate-screen-in {
+  animation: screen-in 0.22s ease-out both;
+}
+.animate-pop-in {
+  animation: pop-in 0.18s ease-out both;
+}
+
+.skeleton {
+  border-radius: 12px;
+  background: linear-gradient(90deg, var(--surface-2) 25%, var(--line) 37%, var(--surface-2) 63%);
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

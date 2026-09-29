@@ -1,0 +1,242 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { Answers, PlayResult, Question, QuizSummary, User, XpAward } from "./types/quiz";
+import { authenticate, listQuizzes, submitAttempt } from "./api";
+import {
+  botLink,
+  getLaunchQuizId,
+  getTelegramUser,
+  initTelegram,
+  isTelegram,
+  share,
+} from "./telegram";
+import { TabBar, type Tab } from "./components/ui/TabBar";
+import { Toast } from "./components/ui/Toast";
+import { Screen } from "./components/ui/Screen";
+import { HomeScreen } from "./components/screens/HomeScreen";
+import { QuizIntroScreen } from "./components/screens/QuizIntroScreen";
+import { PlayScreen } from "./components/screens/PlayScreen";
+import { ResultsScreen } from "./components/screens/ResultsScreen";
+import { LeaderboardScreen } from "./components/screens/LeaderboardScreen";
+import { ProfileScreen } from "./components/screens/ProfileScreen";
+import { CreateQuizScreen } from "./components/screens/CreateQuizScreen";
+
+// Navigation is a stack on top of a root tab. Screens pushed on the stack
+// cover the tab (which stays mounted, so its scroll position survives).
+type Route =
+  | { name: "intro"; quizId: number }
+  | { name: "play"; quizId: number; run: number }
+  | { name: "results"; result: PlayResult }
+  | { name: "create" };
+
+initTelegram();
+const launchQuizId = getLaunchQuizId();
+const photoUrl = getTelegramUser()?.photo_url ?? null;
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>("home");
+  const [stack, setStack] = useState<Route[]>([]);
+  const top = stack[stack.length - 1];
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [quizzes, setQuizzes] = useState<QuizSummary[] | null>(null);
+  const [quizError, setQuizError] = useState<string | null>(null);
+  const [award, setAward] = useState<XpAward>({ status: "pending" });
+  const [toast, setToast] = useState<string | null>(null);
+  const runRef = useRef(0);
+
+  const push = (r: Route) => setStack((s) => [...s, r]);
+  const pop = () => setStack((s) => s.slice(0, -1));
+  const replaceTop = (r: Route) => setStack((s) => [...s.slice(0, -1), r]);
+  const goTab = (t: Tab) => {
+    setStack([]);
+    setTab(t);
+  };
+  const clearToast = useCallback(() => setToast(null), []);
+
+  const signIn = useCallback(async () => {
+    try {
+      setUser(await authenticate());
+      setAuthError(null);
+    } catch (e) {
+      setUser(null);
+      setAuthError(
+        isTelegram()
+          ? e instanceof Error ? e.message : "Login failed."
+          : "Open the app from Telegram to sign in.",
+      );
+    }
+  }, []);
+
+  const loadQuizzes = useCallback(async () => {
+    setQuizError(null);
+    try {
+      setQuizzes(await listQuizzes());
+    } catch (e) {
+      setQuizError(e instanceof Error ? e.message : "Failed to load quizzes");
+    }
+  }, []);
+
+  useEffect(() => {
+    signIn();
+    loadQuizzes();
+  }, [signIn, loadQuizzes]);
+
+  // Opened from a shared link (bot /start quiz_<id>): jump to that quiz once.
+  const launched = useRef(false);
+  useEffect(() => {
+    if (launched.current || !quizzes || launchQuizId === null) return;
+    launched.current = true;
+    if (quizzes.some((q) => q.id === launchQuizId)) push({ name: "intro", quizId: launchQuizId });
+    else setToast("That quiz is no longer available");
+  }, [quizzes]);
+
+  const findQuiz = (id: number) => quizzes?.find((q) => q.id === id);
+
+  function startQuiz(quizId: number) {
+    const route: Route = { name: "play", quizId, run: ++runRef.current };
+    if (top?.name === "results") replaceTop(route);
+    else push(route);
+  }
+
+  function finishQuiz(quiz: QuizSummary, questions: Question[], answers: Answers) {
+    const score = answers.filter((a, i) => a === questions[i].correct).length;
+    const run = runRef.current;
+    // Replace play with results, so Back goes to the quiz intro, not a finished game.
+    replaceTop({ name: "results", result: { quiz, questions, answers, score } });
+
+    if (!user) {
+      setAward({ status: "guest" });
+      return;
+    }
+    setAward({ status: "pending" });
+    submitAttempt(quiz.id, score, questions.length)
+      .then((r) => {
+        if (r.xp_total !== null) setUser((u) => (u ? { ...u, xp: r.xp_total as number } : u));
+        if (run === runRef.current) setAward({ status: "done", xp: r.xp_awarded });
+      })
+      .catch(() => {
+        if (run === runRef.current) setAward({ status: "error" });
+      });
+  }
+
+  async function doShare(text: string, quizId: number) {
+    const outcome = await share(text, botLink(quizId));
+    if (outcome === "copied") setToast("Copied — paste it to a friend");
+    if (outcome === "failed") setToast("Couldn't share right now");
+  }
+
+  function renderTop(route: Route) {
+    switch (route.name) {
+      case "intro":
+      case "play": {
+        const quiz = findQuiz(route.quizId);
+        if (!quiz) {
+          return (
+            <Screen onBack={pop}>
+              <div className="px-4 pt-4">
+                <div className="skeleton mb-4 h-20 w-20 rounded-3xl" />
+                <div className="skeleton mb-2 h-8 w-3/4" />
+                <div className="skeleton h-5 w-1/2" />
+              </div>
+            </Screen>
+          );
+        }
+        if (route.name === "intro") {
+          return (
+            <QuizIntroScreen
+              quiz={quiz}
+              user={user}
+              onBack={pop}
+              onStart={() => startQuiz(quiz.id)}
+              onShare={() => doShare(`Can you beat me at “${quiz.title}”? 🇰🇿`, quiz.id)}
+            />
+          );
+        }
+        return (
+          <PlayScreen
+            key={route.run}
+            quiz={quiz}
+            onExit={pop}
+            onFinish={(qs, answers) => finishQuiz(quiz, qs, answers)}
+          />
+        );
+      }
+      case "results": {
+        const { quiz, score, questions } = route.result;
+        return (
+          <ResultsScreen
+            result={route.result}
+            award={award}
+            onRestart={() => startQuiz(quiz.id)}
+            onShare={() =>
+              doShare(`I scored ${score}/${questions.length} on “${quiz.title}” 🇰🇿 Can you beat me?`, quiz.id)
+            }
+            onDone={pop}
+          />
+        );
+      }
+      case "create":
+        return (
+          <CreateQuizScreen
+            onBack={pop}
+            onCreated={(quiz) => {
+              setQuizzes((qs) => [...(qs ?? []), quiz]);
+              setToast("Quiz published! 🎉");
+              replaceTop({ name: "intro", quizId: quiz.id });
+            }}
+          />
+        );
+    }
+  }
+
+  const covered = stack.length > 0;
+
+  return (
+    <div className="relative mx-auto h-full max-w-md overflow-hidden bg-bg">
+      <div
+        className={`absolute inset-0 flex flex-col ${covered ? "invisible" : ""}`}
+        aria-hidden={covered || undefined}
+        inert={covered}
+      >
+        <div className="min-h-0 flex-1">
+          {tab === "home" && (
+            <HomeScreen
+              user={user}
+              photoUrl={photoUrl}
+              authError={authError}
+              quizzes={quizzes}
+              error={quizError}
+              onRetry={loadQuizzes}
+              onRetryAuth={signIn}
+              onOpenQuiz={(id) => push({ name: "intro", quizId: id })}
+              onCreate={() => push({ name: "create" })}
+              onProfile={() => goTab("profile")}
+            />
+          )}
+          {tab === "leaderboard" && <LeaderboardScreen user={user} onPlay={() => goTab("home")} />}
+          {tab === "profile" && (
+            <ProfileScreen
+              user={user}
+              photoUrl={photoUrl}
+              authError={authError}
+              onRetryAuth={signIn}
+              onCreate={() => push({ name: "create" })}
+              onOpenQuiz={(id) => push({ name: "intro", quizId: id })}
+              onDeleted={(id) => setQuizzes((qs) => qs?.filter((q) => q.id !== id) ?? null)}
+            />
+          )}
+        </div>
+        <TabBar active={tab} onChange={goTab} />
+      </div>
+
+      {top && (
+        <div key={stack.length} className="absolute inset-0 z-10 bg-bg">
+          {renderTop(top)}
+        </div>
+      )}
+
+      <Toast message={toast} onDone={clearToast} />
+    </div>
+  );
+}
