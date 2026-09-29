@@ -75,6 +75,7 @@ const PATHS = {
     </>
   ),
   zap: <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z" />,
+  flag: <path d="M4 22V4a1 1 0 0 1 1-1h12l-2 4 2 4H5" />,
   chart: <path d="M3 3v18h18M7 16v-5M12 16V8M17 16v-3" />,
   wifiOff: (
     <>

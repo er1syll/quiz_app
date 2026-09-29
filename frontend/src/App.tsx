@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Answers, PlayResult, Question, QuizSummary, Role, User, XpAward } from "./types/quiz";
-import { authenticate, getMe, listQuizzes, submitAttempt, updateRole } from "./api";
+import { authenticate, getMe, listQuizzes, reportQuiz, submitAttempt, updateRole } from "./api";
 import {
   botLink,
+  confirmDialog,
   getLaunchLiveCode,
   getLaunchQuizId,
   getTelegramUser,
@@ -24,6 +25,7 @@ import { CreateQuizScreen } from "./components/screens/CreateQuizScreen";
 import { LiveGameScreen } from "./components/screens/LiveGameScreen";
 import { TeachScreen } from "./components/screens/TeachScreen";
 import { QuizStatsScreen } from "./components/screens/QuizStatsScreen";
+import { AdminScreen } from "./components/screens/AdminScreen";
 
 // Navigation is a stack on top of a root tab. Screens pushed on the stack
 // cover the tab (which stays mounted, so its scroll position survives).
@@ -33,7 +35,8 @@ type Route =
   | { name: "results"; result: PlayResult }
   | { name: "create" }
   | { name: "live"; code: string }
-  | { name: "stats"; quizId: number };
+  | { name: "stats"; quizId: number }
+  | { name: "admin" };
 
 initTelegram();
 const launchQuizId = getLaunchQuizId();
@@ -157,7 +160,7 @@ export default function App() {
     )
       .then((r) => {
         if (r.xp_total !== null) setUser((u) => (u ? { ...u, xp: r.xp_total as number } : u));
-        if (run === runRef.current) setAward({ status: "done", xp: r.xp_awarded });
+        if (run === runRef.current) setAward({ status: "done", xp: r.xp_awarded, bestBefore: r.best_before });
       })
       .catch(() => {
         if (run === runRef.current) setAward({ status: "error" });
@@ -172,6 +175,22 @@ export default function App() {
     const outcome = await share(text, link);
     if (outcome === "copied") setToast("Copied — paste it to a friend");
     if (outcome === "failed") setToast("Couldn't share right now");
+  }
+
+  async function report(quiz: QuizSummary) {
+    if (!(await confirmDialog(`Report “${quiz.title}” as inappropriate? A moderator will review it.`))) return;
+    try {
+      await reportQuiz(quiz.id, "Inappropriate content");
+      setToast("Thanks, a moderator will take a look");
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't send the report");
+    }
+  }
+
+  function removeQuiz(id: number) {
+    setQuizzes((qs) => qs?.filter((q) => q.id !== id) ?? null);
+    // Leave any screen showing the deleted quiz.
+    setStack((st) => st.filter((r) => !("quizId" in r) || r.quizId !== id));
   }
 
   function renderTop(route: Route) {
@@ -198,6 +217,7 @@ export default function App() {
               onBack={pop}
               onStart={() => startQuiz(quiz.id)}
               onShare={() => doShare(`Can you beat me at “${quiz.title}”? 🇰🇿`, quiz.id)}
+              onReport={() => report(quiz)}
             />
           );
         }
@@ -236,6 +256,16 @@ export default function App() {
             onShareCode={(code, title) =>
               shareLink(`Join my live quiz “${title}” 🇰🇿 Game code: ${code}`, liveGameLink(code))
             }
+          />
+        );
+      case "admin":
+        return (
+          <AdminScreen
+            quizzes={quizzes}
+            onBack={pop}
+            onOpenQuiz={(id) => push({ name: "intro", quizId: id })}
+            onDeleted={removeQuiz}
+            onToast={setToast}
           />
         );
       case "stats":
@@ -298,8 +328,9 @@ export default function App() {
               onRetryAuth={signIn}
               onCreate={() => push({ name: "create" })}
               onOpenQuiz={(id) => push({ name: "intro", quizId: id })}
-              onDeleted={(id) => setQuizzes((qs) => qs?.filter((q) => q.id !== id) ?? null)}
+              onDeleted={removeQuiz}
               onRoleChange={changeRole}
+              onModeration={() => push({ name: "admin" })}
             />
           )}
         </div>

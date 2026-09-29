@@ -289,7 +289,7 @@ function Finished({ state }: { state: LiveState }) {
           </p>
           <p className="mt-1 text-[15px] text-muted">
             {you.points.toLocaleString()} points · {you.correct}/{state.question_count} correct
-            {you.xp ? ` · +${you.xp} XP` : ""}
+            {you.xp == null ? " · saving XP…" : you.xp > 0 ? ` · +${you.xp} XP` : " · no new XP (beat your best on this quiz)"}
           </p>
         </div>
       )}

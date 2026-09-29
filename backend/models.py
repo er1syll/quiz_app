@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     Column, Integer, BigInteger, String, ForeignKey, JSON, Boolean, DateTime,
+    Index, UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -50,6 +51,8 @@ class Question(Base):
 
 class Attempt(Base):
     __tablename__ = "attempts"
+    # Speeds up "your best score on this quiz" (the XP rule).
+    __table_args__ = (Index("ix_attempts_user_quiz", "user_id", "quiz_id"),)
     id = Column(Integer, primary_key=True)
     quiz_id = Column(Integer, ForeignKey("quizzes.id"), nullable=False)
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
@@ -106,3 +109,21 @@ class LivePlayer(Base):
     name = Column(String, nullable=False)
     points = Column(Integer, nullable=False, default=0)
     correct = Column(Integer, nullable=False, default=0)
+
+
+# --- Moderation ---------------------------------------------------------------
+
+
+class Report(Base):
+    """A user flagging a quiz as inappropriate. Admins review these."""
+    __tablename__ = "reports"
+    __table_args__ = (UniqueConstraint("quiz_id", "user_id", name="uq_reports_quiz_user"),)
+    id = Column(Integer, primary_key=True)
+    quiz_id = Column(
+        Integer, ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    reason = Column(String(200), nullable=False)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_now)

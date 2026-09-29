@@ -7,12 +7,12 @@ exposes it all over HTTPS so Telegram can load the Mini App.
 ## One-time setup
 1. **Backend deps** (already installed in `backend/venv`):
    ```bash
-   cd backend && ./venv/bin/pip install -r requirements.txt
+   cd backend && ./venv/bin/pip install -r requirements.txt -r requirements-dev.txt
    ```
-2. **Create the database** (drops + recreates + seeds — dev only):
-   ```bash
-   cd backend && ./venv/bin/python seed.py
-   ```
+2. **Database**: create an empty `quizapp` database in Postgres. `dev.sh` then
+   applies the migrations (`migrate.py`) and adds the starter quiz (`seed.py`)
+   on every start; both are safe to re-run. To wipe local data and start over:
+   `cd backend && ./venv/bin/python seed.py --reset` (refused in production).
 3. **cloudflared** (tunnel tool):
    ```bash
    brew install cloudflared

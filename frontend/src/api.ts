@@ -9,6 +9,7 @@ import type {
   QuizStats,
   LiveInfo,
   HostedGame,
+  ReportedQuiz,
 } from "./types/quiz";
 import { getInitData } from "./telegram";
 
@@ -164,6 +165,8 @@ export interface AttemptResult {
   total: number;
   xp_awarded: number;
   xp_total: number | null;
+  /** Your best score on this quiz before this attempt (XP = only the improvement). */
+  best_before: number;
 }
 
 /** The server scores the attempt from the answers (and stores them for stats). */
@@ -250,4 +253,51 @@ export function getLiveGame(code: string): Promise<LiveInfo> {
 export function liveSocketUrl(code: string): string {
   const base = API_BASE || window.location.origin;
   return `${base.replace(/^http/, "ws")}/ws/live-games/${encodeURIComponent(code)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Moderation
+// ---------------------------------------------------------------------------
+export function reportQuiz(quizId: number, reason: string): Promise<void> {
+  return request(
+    `/api/quizzes/${quizId}/report`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ reason }),
+    },
+    "Failed to send the report",
+  );
+}
+
+export function getReports(): Promise<ReportedQuiz[]> {
+  return request("/api/admin/reports", { headers: authHeaders() }, "Failed to load reports");
+}
+
+export function dismissReports(quizId: number): Promise<void> {
+  return request(
+    `/api/admin/reports/${quizId}`,
+    { method: "DELETE", headers: authHeaders() },
+    "Failed to dismiss reports",
+  );
+}
+
+export function searchUsers(query: string): Promise<User[]> {
+  return request(
+    `/api/admin/users?q=${encodeURIComponent(query)}`,
+    { headers: authHeaders() },
+    "Failed to search users",
+  );
+}
+
+export function setUserRole(userId: number, role: Role): Promise<User> {
+  return request(
+    `/api/admin/users/${userId}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ role }),
+    },
+    "Failed to update the user",
+  );
 }

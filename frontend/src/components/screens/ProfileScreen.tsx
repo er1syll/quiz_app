@@ -18,6 +18,7 @@ interface ProfileScreenProps {
   onOpenQuiz: (quizId: number) => void;
   onDeleted: (quizId: number) => void;
   onRoleChange: (role: Role) => Promise<void>;
+  onModeration: () => void;
 }
 
 export function ProfileScreen(props: ProfileScreenProps) {
@@ -44,6 +45,7 @@ function SignedInProfile({
   onOpenQuiz,
   onDeleted,
   onRoleChange,
+  onModeration,
 }: ProfileScreenProps & { user: User }) {
   const [quizzes, setQuizzes] = useState<QuizSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -141,14 +143,18 @@ function SignedInProfile({
           </span>
           <div className="min-w-0 flex-1">
             <p id="teacher-label" className="font-semibold">Teacher mode</p>
-            <p className="text-[14px] text-muted">Host live games for your class and see quiz statistics.</p>
+            <p className="text-[14px] text-muted">
+              {teacher || user.can_enable_teacher
+                ? "Host live games for your class and see quiz statistics."
+                : "Ask an admin to turn this on for you, to host live games for your class."}
+            </p>
           </div>
           <button
             type="button"
             role="switch"
             aria-checked={teacher}
             aria-labelledby="teacher-label"
-            disabled={savingRole}
+            disabled={savingRole || (!teacher && !user.can_enable_teacher)}
             onClick={toggleTeacher}
             className={`relative h-8 w-14 shrink-0 rounded-full transition-colors disabled:opacity-60 ${teacher ? "bg-accent" : "bg-surface-2 ring-1 ring-line"}`}
           >
@@ -157,6 +163,23 @@ function SignedInProfile({
             />
           </button>
         </div>
+
+        {user.is_admin && (
+          <button
+            type="button"
+            onClick={onModeration}
+            className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-surface p-4 text-left shadow-card active:scale-[0.99]"
+          >
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-gold-soft text-ink">
+              <Icon name="flag" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold">Moderation</span>
+              <span className="block text-[14px] text-muted">Reported quizzes, teachers, delete any quiz</span>
+            </span>
+            <Icon name="chevron" className="text-muted" />
+          </button>
+        )}
 
         <div className="mt-7">
           <SectionTitle

@@ -15,6 +15,9 @@ export interface User {
   first_name: string;
   role: Role;
   xp: number;
+  is_admin: boolean;
+  /** False when only admins may grant Teacher mode (server setting). */
+  can_enable_teacher: boolean;
 }
 
 export interface QuizSummary {
@@ -61,7 +64,7 @@ export interface PlayResult {
 /** State of the XP award after a finished quiz. */
 export type XpAward =
   | { status: "pending" }
-  | { status: "done"; xp: number }
+  | { status: "done"; xp: number; bestBefore: number }
   | { status: "guest" }
   | { status: "error" };
 
@@ -156,4 +159,14 @@ export interface HostedGame {
   created_at: string;
   question_count: number;
   players: { name: string; points: number; correct: number }[];
+}
+
+// ---------------------------------------------------------------------------
+// Moderation
+// ---------------------------------------------------------------------------
+export interface ReportedQuiz {
+  quiz: QuizSummary;
+  reports: number;
+  reasons: string[];
+  last_reported: string;
 }

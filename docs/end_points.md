@@ -33,5 +33,18 @@ Here are the REST API endpoints we will build in Week 2 and Week 4.
     once every connected player has answered. Faster correct answers earn more points (500–1000);
     XP is still 10 per correct answer, saved when the game ends.
 
+## Moderation
+- `POST /api/quizzes/{quiz_id}/report`: `{ "reason": "..." }` — flag a quiz (once per user).
+- `GET /api/admin/reports`: reported quizzes with counts and reasons. Admins only (`ADMIN_TELEGRAM_IDS`).
+- `DELETE /api/admin/reports/{quiz_id}`: dismiss the reports, keep the quiz.
+- `DELETE /api/quizzes/{quiz_id}`: owners, and admins for any quiz.
+- `GET /api/admin/users?q=`: find users (no `q`: list teachers). `PUT /api/admin/users/{id}`: `{ "role" }`.
+- With `TEACHER_MODE_OPEN=false`, only admins can grant Teacher mode.
+
+Rate limits (per IP or user, in-memory) answer `429` with a `Retry-After` header.
+
+XP: 10 per correct answer **above your previous best on that quiz** (solo and live),
+so replaying a mastered quiz doesn't farm the leaderboard. Attempts return `best_before`.
+
 Solo attempts: `POST /quizzes/{quiz_id}/attempts` now takes `{ "answers": [{ "question_id", "chosen" }] }`
 and the server computes the score (clients can no longer submit one).

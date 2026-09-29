@@ -54,6 +54,13 @@ export function ResultsScreen({ result, award, onRestart, onShare, onDone }: Res
           <Stat value={String(total - score)} label="Wrong" tone="text-danger" />
           <XpStat award={award} />
         </div>
+        {award.status === "done" && award.bestBefore > 0 && (
+          <p className="mt-3 rounded-2xl bg-surface px-4 py-3 text-center text-[15px] text-muted shadow-card">
+            {award.xp > 0
+              ? `New best! You beat your previous ${award.bestBefore}/${total}.`
+              : `Your best here is ${award.bestBefore}/${total}. XP is only for beating it.`}
+          </p>
+        )}
 
         <div className="mt-8">
           <SectionTitle>Your answers</SectionTitle>

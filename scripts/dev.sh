@@ -9,7 +9,7 @@
 # automatically — just run ./scripts/dev.sh and open your bot in Telegram.
 #
 # Requires: cloudflared (brew install cloudflared), backend/venv, bot/.env
-# with a BOT_TOKEN. Run backend/seed.py once first to create the DB.
+# with a BOT_TOKEN. The database schema is migrated automatically on start.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -75,6 +75,12 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
+echo "→ Updating the database schema"
+if ! ( cd "$BACKEND" && ./venv/bin/python migrate.py >/dev/null && ./venv/bin/python seed.py ); then
+  echo "✗ Migration failed. Is PostgreSQL running? Did you install backend/requirements.txt?"
+  exit 1
+fi
+
 # `exec` inside each subshell makes $! the real server process, so cleanup
 # actually stops it (killing a wrapper subshell would orphan its child).
 echo "→ Starting backend on :8000"
@@ -93,7 +99,7 @@ for _ in $(seq 1 20); do
 done
 echo ""
 if ! curl -sf -o /dev/null http://localhost:8000/quizzes; then
-  echo "✗ Backend didn't come up. Is PostgreSQL running, and did you run backend/seed.py?"
+  echo "✗ Backend didn't come up. Check the output above for errors."
   exit 1
 fi
 echo "✓ Backend is up"

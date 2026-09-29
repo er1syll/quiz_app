@@ -1,9 +1,10 @@
-import os
-
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker,declarative_base
+from sqlalchemy.orm import sessionmaker, declarative_base
 
-engine = create_engine("postgresql+psycopg2://postgres:password@localhost/quizapp")
+import config
+
+# pool_pre_ping: survive Postgres restarts without "server closed the connection" errors.
+engine = create_engine(config.DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine)
 Base = declarative_base()
 
@@ -14,4 +15,3 @@ def get_db():
         yield db
     finally:
         db.close()
-

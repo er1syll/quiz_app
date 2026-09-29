@@ -12,24 +12,35 @@ interface QuizIntroScreenProps {
   onBack: () => void;
   onStart: () => void;
   onShare: () => void;
+  onReport: () => void;
 }
 
-export function QuizIntroScreen({ quiz, user, onBack, onStart, onShare }: QuizIntroScreenProps) {
+export function QuizIntroScreen({ quiz, user, onBack, onStart, onShare, onReport }: QuizIntroScreenProps) {
   // Warm the cache so Start is instant.
   useEffect(() => {
     fetchQuestions(quiz.id).catch(() => {});
   }, [quiz.id]);
 
   const empty = quiz.question_count === 0;
-  const by = quiz.creator_id === user?.id ? "you" : quiz.creator_name;
+  const mine = quiz.creator_id !== null && quiz.creator_id === user?.id;
+  const by = mine ? "you" : quiz.creator_name;
+  // Official quizzes (no creator) and your own can't be reported.
+  const canReport = !!user && !mine && quiz.creator_id !== null;
 
   return (
     <Screen
       onBack={onBack}
       actions={
-        <IconButton label="Share quiz" onClick={onShare}>
-          <Icon name="share" />
-        </IconButton>
+        <>
+          {canReport && (
+            <IconButton label="Report quiz" onClick={onReport}>
+              <Icon name="flag" />
+            </IconButton>
+          )}
+          <IconButton label="Share quiz" onClick={onShare}>
+            <Icon name="share" />
+          </IconButton>
+        </>
       }
       footer={
         <Button onClick={onStart} disabled={empty}>
@@ -51,14 +62,14 @@ export function QuizIntroScreen({ quiz, user, onBack, onStart, onShare }: QuizIn
         <ul className="mt-6 grid grid-cols-3 gap-2.5">
           <Fact icon="help" value={String(quiz.question_count)} label={quiz.question_count === 1 ? "question" : "questions"} />
           <Fact icon="clock" value={`~${estimateMinutes(quiz.question_count)}`} label="minutes" />
-          <Fact icon="star" value={`+${XP_PER_CORRECT}`} label="XP each" />
+          <Fact icon="star" value={`+${XP_PER_CORRECT}`} label="XP per new best" />
         </ul>
 
         <div className="mt-6 rounded-2xl bg-surface p-4 text-[15px] shadow-card">
           <p className="mb-2 font-semibold">How it works</p>
           <ul className="space-y-1.5 text-muted">
             <li>• Tap an answer. You'll see right away if it's correct.</li>
-            <li>• Every correct answer earns {plural(XP_PER_CORRECT, "XP", "XP")}.</li>
+            <li>• Earn {plural(XP_PER_CORRECT, "XP", "XP")} for every correct answer above your best score on this quiz.</li>
             <li>• Review every answer at the end.</li>
           </ul>
           {!user && (

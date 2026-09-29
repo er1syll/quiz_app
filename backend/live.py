@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 import models
 from database import SessionLocal
+from scoring import best_score, xp_for
 
 log = logging.getLogger("live")
 
@@ -27,7 +28,6 @@ CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I lookalikes
 CODE_LENGTH = 5
 QUESTION_SECONDS = 20
 MAX_POINTS = 1000  # fast correct answer; slowest correct answer gets half
-XP_PER_CORRECT = 10  # same rule as solo play (main.XP_PER_CORRECT)
 MAX_PLAYERS = 100
 IDLE_TTL_SECONDS = 3 * 60 * 60  # drop games nobody has touched for 3h
 
@@ -57,6 +57,7 @@ class Player:
     # question index -> (chosen option, points earned for it)
     answers: dict[int, tuple[int, int]] = field(default_factory=dict)
     sockets: set[WebSocket] = field(default_factory=set)
+    xp: int | None = None  # set once results are saved
 
 
 class Game:
@@ -148,7 +149,8 @@ class Game:
                 "rank": ranking.index(me) + 1,
                 "answer": mine[0] if mine else None,
                 "last_points": mine[1] if mine and self.status == "reveal" else None,
-                "xp": me.correct * XP_PER_CORRECT if self.status == "finished" else None,
+                # None until the results are saved (then the XP actually awarded).
+                "xp": me.xp if self.status == "finished" else None,
             }
         return data
 
@@ -271,7 +273,16 @@ class Game:
         self.status = "finished"
         if not self.saved:
             self.saved = True
-            _keep(asyncio.create_task(asyncio.to_thread(self._save_results)))
+            _keep(asyncio.create_task(self._save_and_announce()))
+
+    async def _save_and_announce(self) -> None:
+        """Save results off the event loop, then tell players their XP."""
+        awarded = await asyncio.to_thread(self._save_results)
+        async with self.lock:
+            for user_id, xp in awarded.items():
+                if user_id in self.players:
+                    self.players[user_id].xp = xp
+            await self.broadcast()
 
     def _cancel_timer(self) -> None:
         if self.timer and self.timer is not asyncio.current_task():
@@ -279,14 +290,16 @@ class Game:
         self.timer = None
 
     # -- persistence ----------------------------------------------------------
-    def _save_results(self) -> None:
-        """Write attempts, per-question answers, XP and the final standings."""
+    def _save_results(self) -> dict[int, int]:
+        """Write attempts, per-question answers, XP and the final standings.
+        Returns the XP awarded per user id."""
         shown = min(self.index + 1, len(self.questions))  # questions actually played
+        awarded: dict[int, int] = {}
         db = SessionLocal()
         try:
             row = db.get(models.LiveGame, self.db_id)
             if row is None:  # quiz was deleted mid-game
-                return
+                return awarded
             row.status = "finished"
             row.finished_at = datetime.now(timezone.utc)
             row.question_count = shown  # the host may have ended early
@@ -296,7 +309,9 @@ class Game:
                     points=p.points, correct=p.correct,
                 ))
                 if not p.answers or shown == 0:
+                    awarded[p.user_id] = 0
                     continue  # joined but never answered: no attempt, no XP
+                best_before = best_score(db, p.user_id, self.quiz_id)
                 attempt = models.Attempt(
                     quiz_id=self.quiz_id, user_id=p.user_id, score=p.correct, total=shown,
                 )
@@ -310,13 +325,16 @@ class Game:
                     ))
                 user = db.get(models.User, p.user_id)
                 if user is not None:
-                    user.xp = (user.xp or 0) + p.correct * XP_PER_CORRECT
+                    awarded[p.user_id] = xp_for(p.correct, best_before)
+                    user.xp = (user.xp or 0) + awarded[p.user_id]
             db.commit()
         except Exception:
             db.rollback()
+            awarded = {}
             log.exception("Failed to save results for live game %s", self.code)
         finally:
             db.close()
+        return awarded
 
 
 # ----------------------------------------------------------------------------
