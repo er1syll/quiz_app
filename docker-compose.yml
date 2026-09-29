@@ -75,7 +75,9 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     depends_on:
-      db:
+      # Wait for the backend: it creates the tables (migrations) on start,
+      # otherwise the first dump would be of an empty database.
+      backend:
         condition: service_healthy
     environment:
       PGHOST: db
