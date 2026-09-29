@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Answers, PlayResult, Question, QuizSummary, User, XpAward } from "./types/quiz";
-import { authenticate, listQuizzes, submitAttempt } from "./api";
+import type { Answers, PlayResult, Question, QuizSummary, Role, User, XpAward } from "./types/quiz";
+import { authenticate, getMe, listQuizzes, submitAttempt, updateRole } from "./api";
 import {
   botLink,
+  getLaunchLiveCode,
   getLaunchQuizId,
   getTelegramUser,
   initTelegram,
   isTelegram,
+  liveGameLink,
   share,
 } from "./telegram";
 import { TabBar, type Tab } from "./components/ui/TabBar";
@@ -19,6 +21,9 @@ import { ResultsScreen } from "./components/screens/ResultsScreen";
 import { LeaderboardScreen } from "./components/screens/LeaderboardScreen";
 import { ProfileScreen } from "./components/screens/ProfileScreen";
 import { CreateQuizScreen } from "./components/screens/CreateQuizScreen";
+import { LiveGameScreen } from "./components/screens/LiveGameScreen";
+import { TeachScreen } from "./components/screens/TeachScreen";
+import { QuizStatsScreen } from "./components/screens/QuizStatsScreen";
 
 // Navigation is a stack on top of a root tab. Screens pushed on the stack
 // cover the tab (which stays mounted, so its scroll position survives).
@@ -26,10 +31,13 @@ type Route =
   | { name: "intro"; quizId: number }
   | { name: "play"; quizId: number; run: number }
   | { name: "results"; result: PlayResult }
-  | { name: "create" };
+  | { name: "create" }
+  | { name: "live"; code: string }
+  | { name: "stats"; quizId: number };
 
 initTelegram();
 const launchQuizId = getLaunchQuizId();
+const launchLiveCode = getLaunchLiveCode();
 const photoUrl = getTelegramUser()?.photo_url ?? null;
 
 export default function App() {
@@ -39,10 +47,12 @@ export default function App() {
 
   const [user, setUser] = useState<User | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
   const [quizzes, setQuizzes] = useState<QuizSummary[] | null>(null);
   const [quizError, setQuizError] = useState<string | null>(null);
   const [award, setAward] = useState<XpAward>({ status: "pending" });
   const [toast, setToast] = useState<string | null>(null);
+  const [teachKey, setTeachKey] = useState(0); // bump to refetch Classroom data
   const runRef = useRef(0);
 
   const push = (r: Route) => setStack((s) => [...s, r]);
@@ -65,7 +75,14 @@ export default function App() {
           ? e instanceof Error ? e.message : "Login failed."
           : "Open the app from Telegram to sign in.",
       );
+    } finally {
+      setAuthChecked(true);
     }
+  }, []);
+
+  // XP/role can change server-side (e.g. after a live game).
+  const refreshUser = useCallback(() => {
+    getMe().then(setUser).catch(() => {});
   }, []);
 
   const loadQuizzes = useCallback(async () => {
@@ -91,6 +108,30 @@ export default function App() {
     else setToast("That quiz is no longer available");
   }, [quizzes]);
 
+  // Opened from a live game invite (bot /start live_<code>): join once signed in.
+  const launchedLive = useRef(false);
+  useEffect(() => {
+    if (launchedLive.current || !authChecked || launchLiveCode === null) return;
+    launchedLive.current = true;
+    if (user) push({ name: "live", code: launchLiveCode });
+    else setToast("Sign in through Telegram to join live games");
+  }, [authChecked, user]);
+
+  // Leaving Teacher mode while on the Classroom tab.
+  useEffect(() => {
+    if (tab === "teach" && user?.role !== "teacher") setTab("profile");
+  }, [tab, user?.role]);
+
+  async function changeRole(role: Role) {
+    try {
+      setUser(await updateRole(role));
+      setToast(role === "teacher" ? "Teacher mode on: see the Classroom tab" : "Teacher mode off");
+    } catch (e) {
+      setToast(e instanceof Error ? e.message : "Couldn't update your profile");
+      throw e;
+    }
+  }
+
   const findQuiz = (id: number) => quizzes?.find((q) => q.id === id);
 
   function startQuiz(quizId: number) {
@@ -110,7 +151,10 @@ export default function App() {
       return;
     }
     setAward({ status: "pending" });
-    submitAttempt(quiz.id, score, questions.length)
+    submitAttempt(
+      quiz.id,
+      questions.map((q, i) => ({ question_id: q.id, chosen: answers[i] ?? null })),
+    )
       .then((r) => {
         if (r.xp_total !== null) setUser((u) => (u ? { ...u, xp: r.xp_total as number } : u));
         if (run === runRef.current) setAward({ status: "done", xp: r.xp_awarded });
@@ -121,7 +165,11 @@ export default function App() {
   }
 
   async function doShare(text: string, quizId: number) {
-    const outcome = await share(text, botLink(quizId));
+    await shareLink(text, botLink(quizId));
+  }
+
+  async function shareLink(text: string, link: string | null) {
+    const outcome = await share(text, link);
     if (outcome === "copied") setToast("Copied — paste it to a friend");
     if (outcome === "failed") setToast("Couldn't share right now");
   }
@@ -176,6 +224,22 @@ export default function App() {
           />
         );
       }
+      case "live":
+        return (
+          <LiveGameScreen
+            code={route.code}
+            onExit={() => {
+              pop();
+              refreshUser();
+              setTeachKey((k) => k + 1);
+            }}
+            onShareCode={(code, title) =>
+              shareLink(`Join my live quiz “${title}” 🇰🇿 Game code: ${code}`, liveGameLink(code))
+            }
+          />
+        );
+      case "stats":
+        return <QuizStatsScreen quizId={route.quizId} onBack={pop} />;
       case "create":
         return (
           <CreateQuizScreen
@@ -212,6 +276,17 @@ export default function App() {
               onOpenQuiz={(id) => push({ name: "intro", quizId: id })}
               onCreate={() => push({ name: "create" })}
               onProfile={() => goTab("profile")}
+              onJoinLive={(code) => push({ name: "live", code })}
+            />
+          )}
+          {tab === "teach" && user?.role === "teacher" && (
+            <TeachScreen
+              key={teachKey}
+              quizzes={quizzes}
+              onHosted={(code) => push({ name: "live", code })}
+              onResume={(code) => push({ name: "live", code })}
+              onStats={(quizId) => push({ name: "stats", quizId })}
+              onToast={setToast}
             />
           )}
           {tab === "leaderboard" && <LeaderboardScreen user={user} onPlay={() => goTab("home")} />}
@@ -224,10 +299,11 @@ export default function App() {
               onCreate={() => push({ name: "create" })}
               onOpenQuiz={(id) => push({ name: "intro", quizId: id })}
               onDeleted={(id) => setQuizzes((qs) => qs?.filter((q) => q.id !== id) ?? null)}
+              onRoleChange={changeRole}
             />
           )}
         </div>
-        <TabBar active={tab} onChange={goTab} />
+        <TabBar active={tab} teacher={user?.role === "teacher"} onChange={goTab} />
       </div>
 
       {top && (

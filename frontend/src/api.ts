@@ -1,9 +1,14 @@
 import type {
   Question,
   User,
+  Role,
   QuizSummary,
   DraftQuestion,
   Leaderboard,
+  MyStats,
+  QuizStats,
+  LiveInfo,
+  HostedGame,
 } from "./types/quiz";
 import { getInitData } from "./telegram";
 
@@ -24,6 +29,10 @@ function readStoredToken(): string | null {
 }
 
 let token: string | null = readStoredToken();
+
+export function getToken(): string | null {
+  return token;
+}
 
 function setToken(value: string | null) {
   token = value;
@@ -106,6 +115,26 @@ export async function authenticate(): Promise<User> {
   }
 }
 
+export function getMe(): Promise<User> {
+  return request("/api/users/me", { headers: authHeaders() }, "Failed to load profile");
+}
+
+export function updateRole(role: Role): Promise<User> {
+  return request(
+    "/api/users/me",
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ role }),
+    },
+    "Failed to update profile",
+  );
+}
+
+export function getMyStats(): Promise<MyStats> {
+  return request("/api/users/me/stats", { headers: authHeaders() }, "Failed to load stats");
+}
+
 // ---------------------------------------------------------------------------
 // Playing
 // ---------------------------------------------------------------------------
@@ -137,17 +166,17 @@ export interface AttemptResult {
   xp_total: number | null;
 }
 
+/** The server scores the attempt from the answers (and stores them for stats). */
 export function submitAttempt(
   quizId: number,
-  score: number,
-  total: number,
+  answers: { question_id: number; chosen: number | null }[],
 ): Promise<AttemptResult> {
   return request(
     `/quizzes/${quizId}/attempts`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({ score, total }),
+      body: JSON.stringify({ answers }),
     },
     "Failed to submit attempt",
   );
@@ -188,4 +217,37 @@ export async function deleteQuiz(quizId: number): Promise<void> {
     "Failed to delete quiz",
   );
   questionCache.delete(quizId);
+}
+
+// ---------------------------------------------------------------------------
+// Teacher: statistics + live games
+// ---------------------------------------------------------------------------
+export function getQuizStats(quizId: number): Promise<QuizStats> {
+  return request(`/api/quizzes/${quizId}/stats`, { headers: authHeaders() }, "Failed to load statistics");
+}
+
+export function getHostedGames(): Promise<HostedGame[]> {
+  return request("/api/users/me/live-games", { headers: authHeaders() }, "Failed to load your games");
+}
+
+export function createLiveGame(quizId: number): Promise<LiveInfo> {
+  return request(
+    "/api/live-games",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ quiz_id: quizId }),
+    },
+    "Failed to start a live game",
+  );
+}
+
+export function getLiveGame(code: string): Promise<LiveInfo> {
+  return request(`/api/live-games/${encodeURIComponent(code)}`, {}, "Failed to find that game");
+}
+
+/** WebSocket URL for a live game (same origin unless VITE_API_URL is set). */
+export function liveSocketUrl(code: string): string {
+  const base = API_BASE || window.location.origin;
+  return `${base.replace(/^http/, "ws")}/ws/live-games/${encodeURIComponent(code)}`;
 }

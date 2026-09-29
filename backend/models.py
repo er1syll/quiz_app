@@ -1,7 +1,17 @@
-from sqlalchemy import Column, Integer, BigInteger, String, ForeignKey, JSON
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    Column, Integer, BigInteger, String, ForeignKey, JSON, Boolean, DateTime,
+)
 from sqlalchemy.orm import relationship
 
 from database import Base
+
+ROLES = ("student", "teacher")
+
+
+def _now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 class User(Base):
@@ -45,3 +55,54 @@ class Attempt(Base):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     score = Column(Integer, nullable=False)
     total = Column(Integer, nullable=False)
+
+
+# --- Week 5: statistics + live games ------------------------------------------
+# New tables only (create_all adds them to an existing DB; no migration needed).
+# ON DELETE CASCADE keeps quiz/question deletion working.
+
+
+class Answer(Base):
+    """One answered question within an attempt (solo or live). Feeds stats."""
+    __tablename__ = "answers"
+    id = Column(Integer, primary_key=True)
+    attempt_id = Column(
+        Integer, ForeignKey("attempts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    question_id = Column(
+        Integer, ForeignKey("questions.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    chosen = Column(Integer, nullable=True)  # null = ran out of time
+    is_correct = Column(Boolean, nullable=False)
+
+
+class LiveGame(Base):
+    __tablename__ = "live_games"
+    id = Column(Integer, primary_key=True)
+    code = Column(String(8), nullable=False, index=True)
+    quiz_id = Column(
+        Integer, ForeignKey("quizzes.id", ondelete="CASCADE"), nullable=False
+    )
+    host_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    status = Column(String, nullable=False, default="lobby")
+    question_count = Column(Integer, nullable=False, default=0)
+    created_at = Column(DateTime(timezone=True), nullable=False, default=_now)
+    finished_at = Column(DateTime(timezone=True), nullable=True)
+
+    players = relationship(
+        "LivePlayer", cascade="all, delete-orphan", passive_deletes=True,
+        order_by="LivePlayer.points.desc()",
+    )
+
+
+class LivePlayer(Base):
+    """Final result of one player in a finished live game."""
+    __tablename__ = "live_players"
+    id = Column(Integer, primary_key=True)
+    game_id = Column(
+        Integer, ForeignKey("live_games.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    name = Column(String, nullable=False)
+    points = Column(Integer, nullable=False, default=0)
+    correct = Column(Integer, nullable=False, default=0)

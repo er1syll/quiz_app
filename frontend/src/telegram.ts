@@ -134,11 +134,21 @@ export function getTelegramUser(): TelegramUser | null {
  * /start quiz_5 deep link) or a `startapp=quiz_5` direct link.
  */
 export function getLaunchQuizId(): number | null {
-  const fromQuery = new URLSearchParams(window.location.search).get("quiz");
-  const startParam = getWebApp()?.initDataUnsafe?.start_param ?? "";
-  const raw = fromQuery ?? /^quiz_(\d+)$/.exec(startParam)?.[1];
+  const raw = launchParam("quiz", /^quiz_(\d+)$/);
   const id = raw ? Number(raw) : NaN;
   return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+/** Live game code the app was opened for: `?live=KZ82F` or `startapp=live_KZ82F`. */
+export function getLaunchLiveCode(): string | null {
+  const raw = launchParam("live", /^live_([A-Za-z0-9]{4,8})$/);
+  return raw ? raw.toUpperCase() : null;
+}
+
+function launchParam(query: string, startParam: RegExp): string | null {
+  const fromQuery = new URLSearchParams(window.location.search).get(query);
+  const start = getWebApp()?.initDataUnsafe?.start_param ?? "";
+  return fromQuery ?? startParam.exec(start)?.[1] ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -181,6 +191,11 @@ export function botLink(quizId?: number): string | null {
   return quizId
     ? `https://t.me/${BOT_USERNAME}?start=quiz_${quizId}`
     : `https://t.me/${BOT_USERNAME}`;
+}
+
+/** A t.me link that makes the bot send a "join live game" button. */
+export function liveGameLink(code: string): string | null {
+  return BOT_USERNAME ? `https://t.me/${BOT_USERNAME}?start=live_${code}` : null;
 }
 
 export type ShareOutcome = "shared" | "copied" | "failed";

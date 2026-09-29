@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
-import type { User, QuizSummary } from "../../types/quiz";
-import { deleteQuiz, getMyQuizzes } from "../../api";
+import type { User, QuizSummary, MyStats, Role } from "../../types/quiz";
+import { deleteQuiz, getMyQuizzes, getMyStats } from "../../api";
 import { confirmDialog, haptic } from "../../telegram";
 import { levelFor } from "../../lib/format";
 import { Avatar } from "../ui/Avatar";
@@ -17,6 +17,7 @@ interface ProfileScreenProps {
   onCreate: () => void;
   onOpenQuiz: (quizId: number) => void;
   onDeleted: (quizId: number) => void;
+  onRoleChange: (role: Role) => Promise<void>;
 }
 
 export function ProfileScreen(props: ProfileScreenProps) {
@@ -42,10 +43,31 @@ function SignedInProfile({
   onCreate,
   onOpenQuiz,
   onDeleted,
+  onRoleChange,
 }: ProfileScreenProps & { user: User }) {
   const [quizzes, setQuizzes] = useState<QuizSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stats, setStats] = useState<MyStats | null>(null);
+  const [savingRole, setSavingRole] = useState(false);
   const lvl = levelFor(user.xp);
+  const teacher = user.role === "teacher";
+
+  // Refresh when XP changes (a quiz or live game just finished).
+  useEffect(() => {
+    getMyStats().then(setStats).catch(() => setStats(null));
+  }, [user.xp]);
+
+  async function toggleTeacher() {
+    setSavingRole(true);
+    try {
+      await onRoleChange(teacher ? "student" : "teacher");
+      haptic.notify("success");
+    } catch {
+      haptic.notify("error");
+    } finally {
+      setSavingRole(false);
+    }
+  }
 
   const load = useCallback(() => {
     setError(null);
@@ -103,6 +125,39 @@ function SignedInProfile({
           </div>
         </div>
 
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          <StatTile value={stats ? String(stats.played) : "–"} label="played" />
+          <StatTile
+            value={stats?.accuracy != null ? `${Math.round(stats.accuracy * 100)}%` : "–"}
+            label="accuracy"
+          />
+          <StatTile value={stats ? `#${stats.rank}` : "–"} label="rank" />
+          <StatTile value={stats ? String(stats.live_played) : "–"} label="live games" />
+        </div>
+
+        <div className="mt-3 flex items-center gap-3 rounded-2xl bg-surface p-4 shadow-card">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-accent-soft text-accent">
+            <Icon name="users" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p id="teacher-label" className="font-semibold">Teacher mode</p>
+            <p className="text-[14px] text-muted">Host live games for your class and see quiz statistics.</p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={teacher}
+            aria-labelledby="teacher-label"
+            disabled={savingRole}
+            onClick={toggleTeacher}
+            className={`relative h-8 w-14 shrink-0 rounded-full transition-colors disabled:opacity-60 ${teacher ? "bg-accent" : "bg-surface-2 ring-1 ring-line"}`}
+          >
+            <span
+              className={`absolute top-1 left-1 h-6 w-6 rounded-full bg-white shadow transition-transform ${teacher ? "translate-x-6" : ""}`}
+            />
+          </button>
+        </div>
+
         <div className="mt-7">
           <SectionTitle
             action={
@@ -150,5 +205,14 @@ function SignedInProfile({
         </div>
       </div>
     </Screen>
+  );
+}
+
+function StatTile({ value, label }: { value: string; label: string }) {
+  return (
+    <div className="flex flex-col items-center rounded-2xl bg-surface px-1 py-3 text-center shadow-card">
+      <span className="font-display text-[19px] leading-none font-black tabular-nums">{value}</span>
+      <span className="mt-1 text-[12px] leading-tight text-muted">{label}</span>
+    </div>
   );
 }

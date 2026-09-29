@@ -45,6 +45,16 @@ Share buttons send `t.me/<bot>?start=quiz_<id>`. The bot answers
 which jumps straight to that quiz. Set `VITE_BOT_USERNAME` in `frontend/.env`
 (no `@`) for this to work.
 
+## Live games (Week 5)
+Turn on **Teacher mode** in Profile, open the **Classroom** tab and tap **Host**
+on a quiz to get a code like `KZ82F`. Players enter it under **Join a live game**
+on the home screen, or tap the invite link (`t.me/<bot>?start=live_<code>`).
+
+Running games live in the backend's memory: run **one** uvicorn worker (the
+default), and note that restarting the backend ends any game in progress.
+Results are saved to the database when a game finishes. WebSockets go through
+the same `/ws` Vite proxy and cloudflared tunnel as the rest of the app.
+
 ## Test in a plain browser (no Telegram needed)
 Run the backend with dev login on, plus the frontend, and open
 `http://localhost:5173`:

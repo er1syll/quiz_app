@@ -1,12 +1,18 @@
-from fastapi import FastAPI, Depends, HTTPException, status
+import asyncio
+import json
+from datetime import datetime
+from typing import Literal
+
+from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
-from sqlalchemy import func
+from sqlalchemy import distinct, func
 from sqlalchemy.orm import Session
 
 import config
+import live
 import models
-from database import engine, Base, get_db
+from database import engine, Base, SessionLocal, get_db
 from auth import (
     TelegramAuthError,
     verify_init_data,
@@ -14,6 +20,7 @@ from auth import (
     create_jwt,
     get_current_user,
     get_current_user_optional,
+    user_from_token,
 )
 
 Base.metadata.create_all(bind=engine)
@@ -114,9 +121,83 @@ class QuizUpdateIn(BaseModel):
     category: str | None = None
 
 
+class AnswerIn(BaseModel):
+    question_id: int
+    chosen: int | None = None
+
+
 class AttemptIn(BaseModel):
-    score: int
-    total: int
+    # The server scores the attempt from these; clients can't claim a score.
+    answers: list[AnswerIn]
+
+
+class RoleIn(BaseModel):
+    role: Literal["student", "teacher"]
+
+
+class MyStatsOut(BaseModel):
+    played: int
+    answered: int
+    correct: int
+    accuracy: float | None
+    created: int
+    live_played: int
+    rank: int
+
+
+class OptionStat(BaseModel):
+    text: str
+    count: int
+    correct: bool
+
+
+class QuestionStat(BaseModel):
+    id: int
+    text: str
+    answered: int
+    correct_rate: float | None
+    options: list[OptionStat]
+
+
+class QuizStatsOut(BaseModel):
+    quiz: QuizOut
+    attempts: int
+    players: int
+    avg_pct: float | None
+    questions: list[QuestionStat]
+
+
+class LiveCreateIn(BaseModel):
+    quiz_id: int
+
+
+class LiveInfoOut(BaseModel):
+    code: str
+    quiz_id: int
+    quiz_title: str
+    status: str
+    host_name: str
+    player_count: int
+    question_count: int
+
+
+class LivePlayerOut(BaseModel):
+    name: str
+    points: int
+    correct: int
+
+    model_config = {"from_attributes": True}
+
+
+class HostedGameOut(BaseModel):
+    id: int
+    code: str
+    quiz_id: int
+    quiz_title: str
+    status: str
+    created_at: datetime
+    question_count: int
+    players: list[LivePlayerOut]
 
 
 # --------------------------------------------------------------------------
@@ -199,6 +280,73 @@ def get_me(user: models.User = Depends(get_current_user)):
     return user
 
 
+@app.put("/api/users/me", response_model=UserOut)
+def update_me(
+    data: RoleIn,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    # Self-service for now: anyone can switch Teacher mode on.
+    user.role = data.role
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@app.get("/api/users/me/stats", response_model=MyStatsOut)
+def my_stats(
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    played, correct, answered = db.query(
+        func.count(models.Attempt.id),
+        func.coalesce(func.sum(models.Attempt.score), 0),
+        func.coalesce(func.sum(models.Attempt.total), 0),
+    ).filter(models.Attempt.user_id == user.id).one()
+    created = db.query(func.count(models.Quiz.id)).filter(
+        models.Quiz.creator_id == user.id
+    ).scalar()
+    live_played = db.query(func.count(models.LivePlayer.id)).filter(
+        models.LivePlayer.user_id == user.id
+    ).scalar()
+    ahead = db.query(func.count(models.User.id)).filter(
+        models.User.xp > user.xp
+    ).scalar()
+    return MyStatsOut(
+        played=played, answered=answered, correct=correct,
+        accuracy=correct / answered if answered else None,
+        created=created, live_played=live_played, rank=ahead + 1,
+    )
+
+
+@app.get("/api/users/me/live-games", response_model=list[HostedGameOut])
+def my_live_games(
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(models.LiveGame, models.Quiz.title)
+        .join(models.Quiz, models.Quiz.id == models.LiveGame.quiz_id)
+        .filter(models.LiveGame.host_id == user.id)
+        .order_by(models.LiveGame.id.desc())
+        .limit(20)
+        .all()
+    )
+    out = []
+    for g, title in rows:
+        running = live.games.get(g.code)
+        state = running.status if running and running.db_id == g.id else g.status
+        # An unfinished game that's no longer in memory (server restarted).
+        if state != "finished" and not (running and running.db_id == g.id):
+            state = "abandoned"
+        out.append(HostedGameOut(
+            id=g.id, code=g.code, quiz_id=g.quiz_id, quiz_title=title,
+            status=state, created_at=g.created_at, question_count=g.question_count,
+            players=[LivePlayerOut.model_validate(p) for p in g.players],
+        ))
+    return out
+
+
 @app.get("/api/users/me/quizzes", response_model=list[QuizOut])
 def my_quizzes(
     user: models.User = Depends(get_current_user),
@@ -260,10 +408,16 @@ def list_quizzes(db: Session = Depends(get_db)):
 
 @app.get("/quizzes/{quiz_id}/questions", response_model=list[QuestionOut])
 def get_questions(quiz_id: int, db: Session = Depends(get_db)):
+    return _ordered_questions(quiz_id, db)
+
+
+def _ordered_questions(quiz_id: int, db: Session) -> list[models.Question]:
+    # `order` can tie (e.g. every question left at 0), so break ties by id
+    # to keep the order stable between requests.
     return (
         db.query(models.Question)
         .filter_by(quiz_id=quiz_id)
-        .order_by(models.Question.order)
+        .order_by(models.Question.order, models.Question.id)
         .all()
     )
 
@@ -275,17 +429,35 @@ def create_attempt(
     db: Session = Depends(get_db),
     user: models.User | None = Depends(get_current_user_optional),
 ):
+    if db.get(models.Quiz, quiz_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found")
+    questions = {q.id: q for q in _ordered_questions(quiz_id, db)}
+    chosen: dict[int, int | None] = {}
+    for a in data.answers:
+        if a.question_id in questions:
+            chosen.setdefault(a.question_id, a.chosen)
+    score = sum(
+        1 for qid, c in chosen.items() if c == questions[qid].correct_index
+    )
+
     attempt = models.Attempt(
         quiz_id=quiz_id,
-        score=data.score,
-        total=data.total,
+        score=score,
+        total=len(questions),
         user_id=user.id if user else None,
     )
     db.add(attempt)
+    db.flush()
+    for qid, q in questions.items():
+        c = chosen.get(qid)
+        db.add(models.Answer(
+            attempt_id=attempt.id, question_id=qid,
+            chosen=c, is_correct=c == q.correct_index,
+        ))
 
     xp_awarded = 0
     if user is not None:
-        xp_awarded = XP_PER_CORRECT * data.score
+        xp_awarded = XP_PER_CORRECT * score
         user.xp = (user.xp or 0) + xp_awarded
 
     db.commit()
@@ -424,3 +596,144 @@ def delete_question(
     _get_owned_quiz(question.quiz_id, user, db)
     db.delete(question)
     db.commit()
+
+
+# --------------------------------------------------------------------------
+# Statistics (Week 5)
+# --------------------------------------------------------------------------
+@app.get("/api/quizzes/{quiz_id}/stats", response_model=QuizStatsOut)
+def quiz_stats(
+    quiz_id: int,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    quiz = db.get(models.Quiz, quiz_id)
+    if quiz is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found")
+    # Aggregates only (no names), so any teacher may look; owners always can.
+    if quiz.creator_id != user.id and user.role != "teacher":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Teachers and the quiz owner only")
+
+    attempts, players, score_sum, total_sum = db.query(
+        func.count(models.Attempt.id),
+        func.count(distinct(models.Attempt.user_id)),
+        func.coalesce(func.sum(models.Attempt.score), 0),
+        func.coalesce(func.sum(models.Attempt.total), 0),
+    ).filter(models.Attempt.quiz_id == quiz_id).one()
+
+    questions = _ordered_questions(quiz_id, db)
+    counts: dict[tuple[int, int | None], int] = {
+        (qid, chosen): n
+        for qid, chosen, n in db.query(
+            models.Answer.question_id, models.Answer.chosen, func.count(models.Answer.id)
+        )
+        .filter(models.Answer.question_id.in_([q.id for q in questions]))
+        .group_by(models.Answer.question_id, models.Answer.chosen)
+        .all()
+    }
+    q_stats = []
+    for q in questions:
+        options = [
+            OptionStat(text=t, count=counts.get((q.id, i), 0), correct=i == q.correct_index)
+            for i, t in enumerate(q.options)
+        ]
+        # "Answered" includes timeouts (chosen = null), which count as wrong.
+        answered = sum(o.count for o in options) + counts.get((q.id, None), 0)
+        right = options[q.correct_index].count if q.correct_index < len(options) else 0
+        q_stats.append(QuestionStat(
+            id=q.id, text=q.text, answered=answered,
+            correct_rate=right / answered if answered else None, options=options,
+        ))
+
+    return QuizStatsOut(
+        quiz=_quizzes_out([quiz], db)[0],
+        attempts=attempts,
+        players=players,
+        avg_pct=score_sum / total_sum if total_sum else None,
+        questions=q_stats,
+    )
+
+
+# --------------------------------------------------------------------------
+# Live games (Week 5)
+# --------------------------------------------------------------------------
+@app.post("/api/live-games", response_model=LiveInfoOut, status_code=201)
+def create_live_game(
+    data: LiveCreateIn,
+    user: models.User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if user.role != "teacher":
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Turn on Teacher mode in your profile to host live games.",
+        )
+    quiz = db.get(models.Quiz, data.quiz_id)
+    if quiz is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found")
+    questions = _ordered_questions(quiz.id, db)
+    if not questions:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "This quiz has no questions.")
+    return live.create_game(db, quiz, questions, user).info()
+
+
+@app.get("/api/live-games/{code}", response_model=LiveInfoOut)
+def get_live_game(code: str):
+    game = live.games.get(code.strip().upper())
+    if game is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No game with that code. Check it and try again.")
+    return game.info()
+
+
+def _member_for_token(token: object) -> live.Member | None:
+    if not isinstance(token, str) or not token:
+        return None
+    db = SessionLocal()
+    try:
+        user = user_from_token(token, db)
+        return live.Member(user.id, live.display_name(user)) if user else None
+    finally:
+        db.close()
+
+
+async def _ws_fail(ws: WebSocket, code: int, message: str) -> None:
+    await ws.send_json({"type": "error", "message": message, "fatal": True})
+    await ws.close(code=code)
+
+
+@app.websocket("/ws/live-games/{code}")
+async def live_game_ws(websocket: WebSocket, code: str):
+    await websocket.accept()
+    # First message must be {"type": "auth", "token": "<jwt>"}: keeps the
+    # token out of URLs (and therefore out of proxy/server logs).
+    try:
+        first = await asyncio.wait_for(websocket.receive_json(), timeout=10)
+    except (asyncio.TimeoutError, WebSocketDisconnect, ValueError):
+        await websocket.close(code=4401)
+        return
+    token = first.get("token") if isinstance(first, dict) else None
+    member = await asyncio.to_thread(_member_for_token, token)
+    if member is None:
+        await _ws_fail(websocket, 4401, "Please sign in again.")
+        return
+    game = live.games.get(code.strip().upper())
+    if game is None:
+        await _ws_fail(websocket, 4404, "No game with that code. Check it and try again.")
+        return
+    problem = await game.connect(websocket, member)
+    if problem:
+        await _ws_fail(websocket, 4403, problem)
+        return
+
+    try:
+        while True:
+            try:
+                msg = json.loads(await websocket.receive_text())
+            except ValueError:
+                continue
+            if isinstance(msg, dict):
+                await game.handle(member, msg)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        await game.disconnect(websocket)

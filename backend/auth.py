@@ -93,7 +93,7 @@ def create_jwt(user_id: int) -> str:
     return jwt.encode(payload, config.JWT_SECRET, algorithm=config.JWT_ALGORITHM)
 
 
-def _user_from_token(token: str, db: Session) -> models.User | None:
+def user_from_token(token: str, db: Session) -> models.User | None:
     try:
         payload = jwt.decode(
             token, config.JWT_SECRET, algorithms=[config.JWT_ALGORITHM]
@@ -119,7 +119,7 @@ def get_current_user(
 ) -> models.User:
     """Require a valid JWT; raise 401 otherwise."""
     token = _extract_token(authorization)
-    user = _user_from_token(token, db) if token else None
+    user = user_from_token(token, db) if token else None
     if user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -135,4 +135,4 @@ def get_current_user_optional(
 ) -> models.User | None:
     """Return the user if a valid JWT is present, else None (no error)."""
     token = _extract_token(authorization)
-    return _user_from_token(token, db) if token else None
+    return user_from_token(token, db) if token else None

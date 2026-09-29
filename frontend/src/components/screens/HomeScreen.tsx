@@ -1,6 +1,8 @@
+import { useState, type FormEvent } from "react";
 import type { QuizSummary, User } from "../../types/quiz";
+import { getLiveGame } from "../../api";
+import { haptic } from "../../telegram";
 import { categoryEmoji, plural } from "../../lib/format";
-import { EagleIllustration } from "../ui/EagleIllustration";
 import { Icon } from "../ui/Icon";
 import { Avatar } from "../ui/Avatar";
 import { EmptyState, ErrorState, SectionTitle } from "../ui/Screen";
@@ -16,6 +18,7 @@ interface HomeScreenProps {
   onOpenQuiz: (quizId: number) => void;
   onCreate: () => void;
   onProfile: () => void;
+  onJoinLive: (code: string) => void;
 }
 
 export function HomeScreen({
@@ -29,6 +32,7 @@ export function HomeScreen({
   onOpenQuiz,
   onCreate,
   onProfile,
+  onJoinLive,
 }: HomeScreenProps) {
   const [featured, ...rest] = quizzes ?? [];
 
@@ -70,6 +74,8 @@ export function HomeScreen({
           </div>
         )}
 
+        <JoinLiveCard canJoin={!!user} onJoin={onJoinLive} />
+
         {error ? (
           <ErrorState message={error} onRetry={onRetry} />
         ) : !quizzes ? (
@@ -91,14 +97,13 @@ export function HomeScreen({
             <button
               type="button"
               onClick={() => onOpenQuiz(featured.id)}
-              className="relative mb-4 block w-full overflow-hidden rounded-3xl p-5 text-left shadow-card active:scale-[0.99] transition-transform"
+              className="mb-4 block w-full rounded-3xl p-5 text-left shadow-card active:scale-[0.99] transition-transform"
               style={{ background: "linear-gradient(135deg, var(--hero-from), var(--hero-to))" }}
             >
-              <EagleIllustration className="pointer-events-none absolute -right-6 -bottom-4 h-40 w-44 opacity-95" />
               <span className="inline-flex items-center gap-1 rounded-full bg-surface/80 px-2.5 py-1 text-[12px] font-bold tracking-wide text-accent uppercase">
                 🇰🇿 Featured
               </span>
-              <h1 className="mt-3 max-w-[60%] font-display text-[26px] leading-[1.1] font-black">
+              <h1 className="mt-3 font-display text-[26px] leading-[1.1] font-black">
                 {featured.title}
               </h1>
               <p className="mt-1.5 text-[14px] font-medium text-muted">
@@ -142,6 +147,69 @@ export function HomeScreen({
         )}
       </div>
     </div>
+  );
+}
+
+function JoinLiveCard({ canJoin, onJoin }: { canJoin: boolean; onJoin: (code: string) => void }) {
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function join(e: FormEvent) {
+    e.preventDefault();
+    const clean = code.trim().toUpperCase();
+    if (clean.length < 4) return setError("Enter the code your teacher shows.");
+    if (!canJoin) return setError("Sign in through Telegram to join live games.");
+    setBusy(true);
+    setError(null);
+    try {
+      const game = await getLiveGame(clean);
+      if (game.status === "finished") throw new Error("That game has already finished.");
+      haptic.notify("success");
+      setCode("");
+      onJoin(game.code);
+    } catch (err) {
+      haptic.notify("error");
+      setError(err instanceof Error ? err.message : "Couldn't find that game");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form onSubmit={join} className="mb-4 rounded-2xl bg-surface p-3.5 shadow-card">
+      <label htmlFor="live-code" className="mb-2 flex items-center gap-1.5 text-[15px] font-semibold">
+        <Icon name="zap" size={16} className="text-accent" /> Join a live game
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="live-code"
+          value={code}
+          onChange={(e) => {
+            setCode(e.target.value.replace(/[^a-z0-9]/gi, "").toUpperCase());
+            setError(null);
+          }}
+          placeholder="Game code"
+          maxLength={8}
+          autoCapitalize="characters"
+          autoComplete="off"
+          autoCorrect="off"
+          spellCheck={false}
+          enterKeyHint="go"
+          aria-invalid={!!error}
+          aria-describedby={error ? "live-code-error" : undefined}
+          className={`min-w-0 flex-1 rounded-xl border bg-bg px-3.5 py-2.5 font-display text-[18px] font-extrabold tracking-[0.2em] uppercase placeholder:font-sans placeholder:text-[16px] placeholder:font-normal placeholder:tracking-normal placeholder:normal-case placeholder:text-muted/70 focus:outline-none focus:ring-2 focus:ring-accent/40 ${error ? "border-danger" : "border-line"}`}
+        />
+        <button
+          type="submit"
+          disabled={busy || !code}
+          className="rounded-xl bg-accent px-4 font-display font-extrabold text-on-accent active:scale-95 disabled:opacity-50"
+        >
+          {busy ? "…" : "Join"}
+        </button>
+      </div>
+      {error && <p id="live-code-error" className="mt-2 text-[14px] font-medium text-danger">{error}</p>}
+    </form>
   );
 }
 
